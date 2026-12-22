@@ -153,6 +153,34 @@ def test_redundant_and_conflicting():
     assert not r.converged and r.status == SolverStatus.INCONSISTENT and r.unsatisfied
 
 
+def test_redundancy_is_not_blamed_on_fixed_reference_geometry():
+    """A line symmetric about a fixed vertical axis is horizontal already."""
+    d = SketchDocument()
+    d.add_primitive(Line(start=Point2D(0, 0), end=Point2D(0, 10), construction=True))
+    d.add_primitive(Line(start=Point2D(-4, 1), end=Point2D(5, 1)))
+    for c in (Fixed("L0", id="axis"), Symmetric(P("L1", S), P("L1", E), "L0", id="sym"),
+              Horizontal("L1", id="hor"), Length("L1", 8, id="len"), DistanceY(P("L1", S), 2)):
+        d.add_constraint(c)
+    r = solve_sketch(d)
+    print(r.status, r.redundant)
+    assert r.converged and r.degrees_of_freedom == 0 and r.redundant
+    assert set(r.redundant) <= {"sym", "hor"}
+
+
+def test_fixed_arc_and_contradictory_fixes():
+    d = SketchDocument()
+    d.add_primitive(Arc(center=Point2D(1, 1), start_point=Point2D(4, 1), end_point=Point2D(1, 4)))
+    d.add_constraint(Fixed("A0"))
+    r = solve_sketch(d)
+    assert r.status == SolverStatus.FULLY_CONSTRAINED and r.max_move < 1e-9
+    d.add_primitive(Point(position=Point2D(0, 0)))
+    d.add_primitive(Point(position=Point2D(1, 0)))
+    for c in (Fixed("P0"), Fixed("P1"), Coincident(P("P0"), P("P1"))):
+        d.add_constraint(c)
+    with pytest.raises(ConstraintError, match="different places"):
+        solve_sketch(d)
+
+
 def test_change_parameters_walks_there():
     r = change_parameters(solve_sketch(rectangle()).document, w=5, h=200)
     e = r.document.primitives["L1"].end

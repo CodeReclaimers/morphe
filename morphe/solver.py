@@ -96,11 +96,35 @@ class _System:
             elif c.constraint_type == CT.CONCENTRIC:
                 a, b = (_key(doc.primitives[str(r)], PointType.CENTER) for r in c.references)
                 self._merge(a, b, c)
+        # FIXED elements become constants rather than constrained unknowns. Otherwise a
+        # redundancy between other constraints may be blamed on the reference geometry.
+        # (Arcs are the exception: their internal rules need unknowns to act on.)
+        self.constant: set[str] = set()
+        at: dict[tuple, tuple[Point2D, str]] = {}
+        for c in doc.constraints:
+            if c.constraint_type == CT.FIXED:
+                p = self._prim(c.references[0], *_CURVES, Point, Spline)
+                if p.id in self.constant:
+                    self.redundant.append(c.id)
+                if isinstance(p, Arc) or p.id in self.constant:
+                    continue
+                self.constant.add(p.id)
+                for k, q in _defining_points(p).items():
+                    other, name = at.setdefault(self._find(k), (q, p.id))
+                    if other.distance_to(q) > 1e-7:
+                        raise ConstraintError(
+                            f"{c.id}: {p.id} and {name} are fixed at different places but joined"
+                        )
         self.pid: dict[tuple, Any] = {}
         for k in self.points:
             root = self._find(k)
             if root not in self.pid:
-                self.pid[root] = self.s.add_point(self.points[root].x, self.points[root].y)
+                if root in at:
+                    q = at[root][0]
+                    x, y = (self.s.add_param(v, fixed=True) for v in (q.x, q.y))
+                    self.pid[root] = self.s.add_point_from_params(x, y)
+                else:
+                    self.pid[root] = self.s.add_point(self.points[root].x, self.points[root].y)
             self.pid[k] = self.pid[root]
         self.ent: dict[str, Any] = {}
         self.radius: dict[str, Any] = {}
@@ -161,7 +185,7 @@ class _System:
                 raise ConstraintError(f"both ends of line {p.id} are constrained together")
             self.ent[p.id] = s.add_line(a, b)
         elif isinstance(p, Circle):
-            self.radius[p.id] = s.add_param(p.radius)
+            self.radius[p.id] = s.add_param(p.radius, fixed=p.id in self.constant)
             c = self.pid[_key(p, PointType.CENTER)]
             self.ent[p.id] = s.add_circle(c, self.radius[p.id])
         elif isinstance(p, Arc):
@@ -222,13 +246,12 @@ class _System:
         elif t == CT.VERTICAL:
             tags.append(s.vertical(line(0)))
         elif t == CT.FIXED:
-            p = self._prim(r[0], Line, Arc, Circle, Point, Spline)
-            for k, q in _defining_points(p).items():
-                tags.append(s.coordinate_x(self.pid[k], fixed(q.x)))
-                if not (isinstance(p, Arc) and k[1] == PointType.END):
-                    tags.append(s.coordinate_y(self.pid[k], fixed(q.y)))
-            if isinstance(p, Circle):
-                tags.append(s.set_circle_radius(self.ent[p.id], p.radius))
+            p = self._prim(r[0], *_CURVES, Point, Spline)
+            if isinstance(p, Arc):  # everything else is already constant
+                for k, q in _defining_points(p).items():
+                    tags.append(s.coordinate_x(self.pid[k], fixed(q.x)))
+                    if k[1] != PointType.END:
+                        tags.append(s.coordinate_y(self.pid[k], fixed(q.y)))
         elif t == CT.DISTANCE:
             if isinstance(r[1], str):
                 tags.append(s.set_p2l_distance(self._pt(r[0], tags), line(1), v))

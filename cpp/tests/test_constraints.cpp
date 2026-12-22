@@ -26,6 +26,7 @@ constexpr m::ConstraintType all_types[] = {
     m::ConstraintType::Angle,
     m::ConstraintType::Symmetric,
     m::ConstraintType::Midpoint,
+    m::ConstraintType::PointOn,
 };
 
 }  // namespace

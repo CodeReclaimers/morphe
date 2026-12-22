@@ -5,6 +5,7 @@ from enum import Enum
 
 from .constraints import CONSTRAINT_RULES, ConstraintType, SketchConstraint
 from .document import SketchDocument
+from .expressions import ExpressionError, evaluate, is_valid_parameter_name
 from .primitives import Arc, Circle, Ellipse, EllipticalArc, Line, Point, SketchPrimitive, Spline
 from .types import PointRef, PointType
 
@@ -488,6 +489,20 @@ def _validate_constraint(constraint: SketchConstraint, sketch: SketchDocument,
             f"{constraint.constraint_type.value}: Value is non-finite",
             "CONST_INVALID_VALUE"
         )
+
+    # Check that the stored value is what the expression evaluates to
+    if constraint.expression is not None:
+        try:
+            v = evaluate(constraint.expression, sketch.parameters)
+        except ExpressionError as e:
+            result.add_error(f"{constraint.constraint_type.value}: {e}", "CONST_BAD_EXPRESSION")
+        else:
+            if constraint.value is None or abs(v - constraint.value) > 1e-6 * max(1.0, abs(v)):
+                result.add_error(
+                    f"{constraint.constraint_type.value}: value {constraint.value} differs from "
+                    f"{constraint.expression!r} = {v}",
+                    "CONST_STALE_VALUE"
+                )
 
     # Check dimensional constraint values
     if constraint.value is not None:

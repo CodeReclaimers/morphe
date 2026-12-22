@@ -31,6 +31,9 @@ Issues = "https://github.com/codereclaimers/morphe/issues"
 Documentation = "https://github.com/codereclaimers/morphe/blob/main/SPECIFICATION.md"
 
 [project.optional-dependencies]
+solver = [
+    "planegcs>=0.9.6",
+]
 dev = [
     "pytest>=7.0",
     "pytest-cov>=4.0",

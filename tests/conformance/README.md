@@ -18,7 +18,8 @@ documents will fail CI.
 | `inferred_constraints.json` | Constraints with `inferred=true`, `confidence!=1.0`, `source` set, `connection_point` set, `status=satisfied`. |
 | `construction_geometry.json` | Mix of profile and `construction=true` reference geometry. |
 | `point_refs_full.json` | Coincidence constraints exercising START, END, CENTER, MIDPOINT, CONTROL PointTypes. |
-| `all_constraint_types.json` | One constraint of every `ConstraintType` enum value (19 in total). |
+| `all_constraint_types.json` | One constraint of every `ConstraintType` enum value (20 in total). |
+| `parametric.json` | Named `parameters`, constraint `expression`s, point-to-line distance and `point_on`. |
 
 ## Regenerating
 

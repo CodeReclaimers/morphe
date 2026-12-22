@@ -1,0 +1,88 @@
+{
+  "name": "Parametric",
+  "primitives": [
+    {
+      "id": "L0",
+      "type": "line",
+      "construction": false,
+      "start": [
+        0.0,
+        0.0
+      ],
+      "end": [
+        40.0,
+        0.0
+      ]
+    },
+    {
+      "id": "C0",
+      "type": "circle",
+      "construction": false,
+      "center": [
+        20.0,
+        12.0
+      ],
+      "radius": 5.0
+    },
+    {
+      "id": "P0",
+      "type": "point",
+      "construction": false,
+      "position": [
+        25.0,
+        12.0
+      ]
+    }
+  ],
+  "constraints": [
+    {
+      "id": "c-width",
+      "type": "length",
+      "references": [
+        "L0"
+      ],
+      "value": 40.0,
+      "expression": "width"
+    },
+    {
+      "id": "c-bore",
+      "type": "radius",
+      "references": [
+        "C0"
+      ],
+      "value": 5.0,
+      "expression": "bore/2"
+    },
+    {
+      "id": "c-height",
+      "type": "distance",
+      "references": [
+        {
+          "element": "C0",
+          "point": "center"
+        },
+        "L0"
+      ],
+      "value": 12.0,
+      "expression": "a_height"
+    },
+    {
+      "id": "c-on",
+      "type": "point_on",
+      "references": [
+        {
+          "element": "P0",
+          "point": "center"
+        },
+        "C0"
+      ]
+    }
+  ],
+  "solver_status": "dirty",
+  "degrees_of_freedom": -1,
+  "parameters": {
+    "width": 40.0,
+    "bore": 10.0,
+    "a_height": 12.0
+  }
+}

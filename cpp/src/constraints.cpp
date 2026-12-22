@@ -24,7 +24,7 @@ const std::unordered_map<ConstraintType, ConstraintRules>& table() {
         {ConstraintType::Horizontal,    {1, 1,            {RefKind::Line},              false}},
         {ConstraintType::Vertical,      {1, 1,            {RefKind::Line},              false}},
         {ConstraintType::Fixed,         {1, 1,            {RefKind::Any},               false}},
-        {ConstraintType::Distance,      {2, 2,            {RefKind::Point},             true}},
+        {ConstraintType::Distance,      {2, 2,            {RefKind::Point, RefKind::PointOrLine}, true}},
         {ConstraintType::DistanceX,     {1, 2,            {RefKind::Point},             true}},
         {ConstraintType::DistanceY,     {1, 2,            {RefKind::Point},             true}},
         {ConstraintType::Length,        {1, 1,            {RefKind::Line},              true}},
@@ -33,6 +33,7 @@ const std::unordered_map<ConstraintType, ConstraintRules>& table() {
         {ConstraintType::Angle,         {2, 2,            {RefKind::Line},              true}},
         {ConstraintType::Symmetric,     {3, 3,            {RefKind::Any, RefKind::Any, RefKind::Line}, false}},
         {ConstraintType::Midpoint,      {2, 2,            {RefKind::Point, RefKind::Line}, false}},
+        {ConstraintType::PointOn,       {2, 2,            {RefKind::Point, RefKind::Curve}, false}},
     };
     return rules;
 }

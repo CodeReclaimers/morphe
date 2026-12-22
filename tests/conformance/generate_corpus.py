@@ -353,7 +353,7 @@ def fixture_point_refs_full() -> SketchDocument:
 
 
 def fixture_all_constraint_types() -> SketchDocument:
-    """One constraint of every ConstraintType (20 in total).
+    """One constraint of every ConstraintType (all of them).
 
     Some constraint types require specific primitive shapes for their
     references to make sense; we allocate enough primitives to satisfy
@@ -460,6 +460,31 @@ def fixture_all_constraint_types() -> SketchDocument:
         SketchConstraint(id="c-midpoint", constraint_type=ConstraintType.MIDPOINT,
                          references=[p0, "L0"])
     )
+    d.constraints.append(
+        SketchConstraint(id="c-point-on", constraint_type=ConstraintType.POINT_ON,
+                         references=[p1, "L0"])
+    )
+    return d
+
+
+def fixture_parametric() -> SketchDocument:
+    """Named parameters, expressions, point-to-line distance and point-on-curve."""
+    d = SketchDocument(name="Parametric")
+    d.add_primitive(Line(start=Point2D(0, 0), end=Point2D(40, 0)))  # L0
+    d.add_primitive(Circle(center=Point2D(20, 12), radius=5.0))  # C0
+    d.add_primitive(Point(position=Point2D(25, 12)))  # P0
+    d.parameters = {"width": 40.0, "bore": 10.0, "a_height": 12.0}
+    d.constraints = [
+        SketchConstraint(id="c-width", constraint_type=ConstraintType.LENGTH,
+                         references=["L0"], value=40.0, expression="width"),
+        SketchConstraint(id="c-bore", constraint_type=ConstraintType.RADIUS,
+                         references=["C0"], value=5.0, expression="bore/2"),
+        SketchConstraint(id="c-height", constraint_type=ConstraintType.DISTANCE,
+                         references=[PointRef("C0", PointType.CENTER), "L0"], value=12.0,
+                         expression="a_height"),
+        SketchConstraint(id="c-on", constraint_type=ConstraintType.POINT_ON,
+                         references=[PointRef("P0", PointType.CENTER), "C0"]),
+    ]
     return d
 
 
@@ -479,6 +504,7 @@ FIXTURES: list[tuple[str, callable]] = [
     ("construction_geometry", fixture_construction_geometry),
     ("point_refs_full", fixture_point_refs_full),
     ("all_constraint_types", fixture_all_constraint_types),
+    ("parametric", fixture_parametric),
 ]
 
 

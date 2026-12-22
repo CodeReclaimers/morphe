@@ -493,7 +493,7 @@ class ConstraintType(Enum):
     FIXED = "fixed"                  # Lock all degrees of freedom
     
     # === Dimensional Constraints ===
-    DISTANCE = "distance"            # Distance between two points
+    DISTANCE = "distance"            # Distance between two points, or point to line
     DISTANCE_X = "distance_x"        # Horizontal distance (signed)
     DISTANCE_Y = "distance_y"        # Vertical distance (signed)
     LENGTH = "length"                # Line segment length
@@ -504,6 +504,9 @@ class ConstraintType(Enum):
     # === Symmetry ===
     SYMMETRIC = "symmetric"          # Two elements symmetric about a line
     MIDPOINT = "midpoint_constraint" # Point at midpoint of line
+
+    # === Incidence ===
+    POINT_ON = "point_on"            # Point lies on a line, arc or circle
 
 
 # Constraint applicability rules
@@ -566,8 +569,9 @@ CONSTRAINT_RULES = {
     ConstraintType.DISTANCE: {
         "min_refs": 2,
         "max_refs": 2,
-        "ref_types": ["point"],
+        "ref_types": ["point", "point_or_line"],
         "value_required": True,
+        "notes": "Second reference a line ID = perpendicular distance to the infinite line"
     },
     ConstraintType.LENGTH: {
         "min_refs": 1,
@@ -592,7 +596,8 @@ CONSTRAINT_RULES = {
         "max_refs": 2,
         "ref_types": ["line"],
         "value_required": True,
-        "notes": "Value in degrees"
+        "notes": "Degrees, counter-clockwise from the first line's start-to-end direction "
+                 "to the second's"
     },
     ConstraintType.COLLINEAR: {
         "min_refs": 2,
@@ -627,6 +632,13 @@ CONSTRAINT_RULES = {
         "ref_types": ["point", "line"],
         "value_required": False,
         "notes": "Point constrained to midpoint of line"
+    },
+    ConstraintType.POINT_ON: {
+        "min_refs": 2,
+        "max_refs": 2,
+        "ref_types": ["point", "curve"],
+        "value_required": False,
+        "notes": "Point lies on the infinite line or full circle carrying the second reference"
     },
 }
 ```
@@ -2452,6 +2464,34 @@ non-default; `c5` emits `value` because it carries a real measurement.
   "degrees_of_freedom": 0
 }
 ```
+
+### 13.3 Named parameters and expressions
+
+A document may carry `parameters`, an object of name to number (millimetres or degrees), and
+any constraint with a `value` may also carry `expression`, a formula over those names:
+
+```json
+"constraints": [
+  {"id": "c1", "type": "radius", "references": ["C0"], "value": 5.0, "expression": "bore/2"}
+],
+"parameters": {"bore": 10.0}
+```
+
+- `value` is always present and always equals the evaluated expression, so a reader that
+  ignores expressions still gets the right sketch. Validation reports `CONST_STALE_VALUE`
+  when they differ.
+- Both keys are omitted when unused, so existing files are unchanged.
+- Names are letters, digits and underscores, starting with a letter. The grammar is numbers,
+  names, `+ - * / **`, parentheses, `pi`, and `sin cos tan asin acos atan sqrt abs min max`;
+  angles are in degrees. Python evaluates it in `morphe/expressions.py`; the C++ library
+  stores and round-trips expressions but does not evaluate them.
+- The CAD adapters currently send only `value`; none creates a native equation yet.
+
+### 13.4 Solving without a CAD system
+
+`morphe.solver` (`pip install morphe-sketch[solver]`) solves a document with planegcs, the
+solver FreeCAD uses. It reports remaining degrees of freedom, which coordinates are free, and
+redundant or conflicting constraints. Ellipses and elliptical arcs are not supported.
 
 ---
 

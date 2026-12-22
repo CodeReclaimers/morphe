@@ -95,6 +95,7 @@ constexpr std::string_view ALL_FIXTURES[] = {
     "construction_geometry.json",
     "point_refs_full.json",
     "all_constraint_types.json",
+    "parametric.json",
 };
 
 }  // namespace
@@ -168,7 +169,7 @@ TEST_CASE("Insertion order preserved through C++ load") {
 
 TEST_CASE("Constraint type round-trip via corpus: all_constraint_types covers every ConstraintType") {
     const auto doc = m::load(corpus_dir() / "all_constraint_types.json");
-    CHECK(doc.constraints.size() == 19);  // ConstraintType has 19 values;
+    CHECK(doc.constraints.size() == 20);  // ConstraintType has 20 values;
                                            // the fixture has one of each.
     // Verify every ConstraintType enum value appears at least once.
     constexpr m::ConstraintType all[] = {

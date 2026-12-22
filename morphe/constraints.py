@@ -27,7 +27,7 @@ class ConstraintType(Enum):
     FIXED = "fixed"                  # Lock all degrees of freedom
 
     # === Dimensional Constraints ===
-    DISTANCE = "distance"            # Distance between two points
+    DISTANCE = "distance"            # Distance between two points, or point to line
     DISTANCE_X = "distance_x"        # Horizontal distance (signed)
     DISTANCE_Y = "distance_y"        # Vertical distance (signed)
     LENGTH = "length"                # Line segment length
@@ -38,6 +38,9 @@ class ConstraintType(Enum):
     # === Symmetry ===
     SYMMETRIC = "symmetric"          # Two elements symmetric about a line
     MIDPOINT = "midpoint_constraint" # Point at midpoint of line
+
+    # === Incidence ===
+    POINT_ON = "point_on"            # Point lies on a line, arc or circle
 
 
 class ConstraintStatus(Enum):
@@ -115,8 +118,9 @@ CONSTRAINT_RULES: dict[ConstraintType, dict] = {
     ConstraintType.DISTANCE: {
         "min_refs": 2,
         "max_refs": 2,
-        "ref_types": ["point"],
+        "ref_types": ["point", "point_or_line"],
         "value_required": True,
+        "notes": "Second reference a line ID = perpendicular distance to the infinite line"
     },
     ConstraintType.DISTANCE_X: {
         "min_refs": 1,
@@ -155,7 +159,8 @@ CONSTRAINT_RULES: dict[ConstraintType, dict] = {
         "max_refs": 2,
         "ref_types": ["line"],
         "value_required": True,
-        "notes": "Value in degrees"
+        "notes": "Degrees, counter-clockwise from the first line's start-to-end direction "
+                 "to the second's"
     },
     ConstraintType.SYMMETRIC: {
         "min_refs": 3,
@@ -170,6 +175,13 @@ CONSTRAINT_RULES: dict[ConstraintType, dict] = {
         "ref_types": ["point", "line"],
         "value_required": False,
         "notes": "Point constrained to midpoint of line"
+    },
+    ConstraintType.POINT_ON: {
+        "min_refs": 2,
+        "max_refs": 2,
+        "ref_types": ["point", "curve"],
+        "value_required": False,
+        "notes": "Point lies on the infinite line or full circle carrying the second reference"
     },
 }
 
@@ -204,10 +216,15 @@ class SketchConstraint:
     # Status (populated after solving)
     status: ConstraintStatus = ConstraintStatus.UNKNOWN
 
+    # Driving formula over SketchDocument.parameters (None = plain number).
+    # `value` always holds the result, so readers that ignore formulas still work.
+    expression: str | None = None
+
     def __str__(self) -> str:
         refs_str = ", ".join(str(r) for r in self.references)
         if self.value is not None:
-            return f"{self.constraint_type.value}({refs_str}, {self.value})"
+            formula = f"{self.expression} = " if self.expression is not None else ""
+            return f"{self.constraint_type.value}({refs_str}, {formula}{self.value})"
         return f"{self.constraint_type.value}({refs_str})"
 
     def get_element_ids(self) -> set[str]:
@@ -334,8 +351,10 @@ def Fixed(elem: str, **kwargs) -> SketchConstraint:
     )
 
 
-def Distance(pt1: PointRef, pt2: PointRef, value: float, **kwargs) -> SketchConstraint:
-    """Create a distance constraint between two points."""
+def Distance(
+    pt1: PointRef, pt2: PointRef | str, value: float, **kwargs
+) -> SketchConstraint:
+    """Create a distance constraint between two points, or from a point to a line (by ID)."""
     return SketchConstraint(
         id=kwargs.pop('id', _generate_id()),
         constraint_type=ConstraintType.DISTANCE,
@@ -430,5 +449,15 @@ def MidpointConstraint(pt: PointRef, line: str, **kwargs) -> SketchConstraint:
         id=kwargs.pop('id', _generate_id()),
         constraint_type=ConstraintType.MIDPOINT,
         references=[pt, line],
+        **kwargs
+    )
+
+
+def PointOn(pt: PointRef, curve: str, **kwargs) -> SketchConstraint:
+    """Constrain a point to the infinite line or full circle carrying a line, arc or circle."""
+    return SketchConstraint(
+        id=kwargs.pop('id', _generate_id()),
+        constraint_type=ConstraintType.POINT_ON,
+        references=[pt, curve],
         **kwargs
     )

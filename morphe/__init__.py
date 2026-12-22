@@ -79,6 +79,7 @@ from .constraints import (
     MidpointConstraint,
     Parallel,
     Perpendicular,
+    PointOn,
     Radius,
     SketchConstraint,
     Symmetric,
@@ -91,6 +92,9 @@ from .document import (
     SketchDocument,
     SolverStatus,
 )
+
+# Parameter expressions
+from .expressions import ExpressionError, evaluate, parameter_names
 
 # Geometry primitives
 from .primitives import (
@@ -174,6 +178,10 @@ __all__ = [
     "Concentric",
     "Equal",
     "Collinear",
+    "PointOn",
+    "ExpressionError",
+    "evaluate",
+    "parameter_names",
     "Horizontal",
     "Vertical",
     "Fixed",

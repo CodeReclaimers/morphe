@@ -36,6 +36,8 @@ enum class ConstraintType {
     // Symmetry
     Symmetric,
     Midpoint,  // wire string is "midpoint_constraint"
+    // Incidence
+    PointOn,
 };
 
 inline std::string_view to_string(ConstraintType t) {
@@ -59,6 +61,7 @@ inline std::string_view to_string(ConstraintType t) {
         case ConstraintType::Angle:         return "angle";
         case ConstraintType::Symmetric:     return "symmetric";
         case ConstraintType::Midpoint:      return "midpoint_constraint";
+        case ConstraintType::PointOn:       return "point_on";
     }
     throw std::logic_error("unhandled ConstraintType in to_string");
 }
@@ -83,6 +86,7 @@ inline ConstraintType constraint_type_from_string(std::string_view s) {
     if (s == "angle")               return ConstraintType::Angle;
     if (s == "symmetric")           return ConstraintType::Symmetric;
     if (s == "midpoint_constraint") return ConstraintType::Midpoint;
+    if (s == "point_on")            return ConstraintType::PointOn;
     throw std::invalid_argument(std::string{"unknown ConstraintType value: "} + std::string{s});
 }
 
@@ -135,6 +139,7 @@ inline const std::string& referenced_element_id(const ConstraintRef& r) {
 //   Arc    - Arc only
 //   Circle - Circle only
 //   ArcOrCircle - Arc or Circle (e.g., for Concentric, Radius)
+//   PointOrLine - PointRef, or a Line (e.g., second reference of Distance)
 //   LineOrArcOrCircle - Line, Arc, or Circle (e.g., for Equal)
 enum class RefKind {
     Any,
@@ -144,6 +149,7 @@ enum class RefKind {
     Arc,
     Circle,
     ArcOrCircle,
+    PointOrLine,
     LineOrArcOrCircle,
 };
 
@@ -167,6 +173,9 @@ struct SketchConstraint {
     ConstraintType constraint_type = ConstraintType::Coincident;
     std::vector<ConstraintRef> references;
     std::optional<double> value;
+    // Formula over SketchDocument::parameters; `value` holds its result. This
+    // library stores and round-trips it but does not evaluate it.
+    std::optional<std::string> expression;
     std::optional<PointRef> connection_point;
 
     // Metadata
@@ -194,6 +203,7 @@ struct SketchConstraint {
             && a.constraint_type == b.constraint_type
             && a.references == b.references
             && a.value == b.value
+            && a.expression == b.expression
             && a.connection_point == b.connection_point
             && a.inferred == b.inferred
             && a.confidence == b.confidence

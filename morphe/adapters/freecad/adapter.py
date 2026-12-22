@@ -468,6 +468,8 @@ class FreeCADAdapter(SketchBackendAdapter):
                     self._add_collinear(sketch, constraint)
                 case ConstraintType.MIDPOINT:
                     self._add_midpoint(sketch, constraint)
+                case ConstraintType.POINT_ON:
+                    self._add_point_on(sketch, constraint)
                 case _:
                     raise ConstraintError(
                         f"Unsupported constraint type: {constraint.constraint_type}"
@@ -620,8 +622,14 @@ class FreeCADAdapter(SketchBackendAdapter):
         ))
 
     def _add_distance(self, sketch: Any, constraint: SketchConstraint) -> None:
-        """Add a distance constraint."""
+        """Add a distance constraint between two points, or from a point to a line."""
         pt1 = self._point_ref_to_freecad(constraint.references[0])
+        if isinstance(constraint.references[1], str):
+            line_idx = self._get_element_index(constraint.references[1])
+            sketch.addConstraint(Sketcher.Constraint(
+                'Distance', pt1[0], pt1[1], line_idx, constraint.value
+            ))
+            return
         pt2 = self._point_ref_to_freecad(constraint.references[1])
         sketch.addConstraint(Sketcher.Constraint(
             'Distance', pt1[0], pt1[1], pt2[0], pt2[1], constraint.value
@@ -771,6 +779,12 @@ class FreeCADAdapter(SketchBackendAdapter):
             line_idx, VertexMap.LINE_END,    # Second point (line end)
             pt[0], pt[1]                      # Point that will be at midpoint
         ))
+
+    def _add_point_on(self, sketch: Any, constraint: SketchConstraint) -> None:
+        """Constrain a point to lie on a curve."""
+        pt = self._point_ref_to_freecad(constraint.references[0])
+        idx = self._get_element_index(constraint.references[1])
+        sketch.addConstraint(Sketcher.Constraint('PointOnObject', pt[0], pt[1], idx))
 
     def get_solver_status(self) -> tuple[SolverStatus, int]:
         """Get the constraint solver status."""
@@ -1041,6 +1055,7 @@ class FreeCADAdapter(SketchBackendAdapter):
             'Diameter': ConstraintType.DIAMETER,
             'Angle': ConstraintType.ANGLE,
             'Symmetric': ConstraintType.SYMMETRIC,
+            'PointOnObject': ConstraintType.POINT_ON,
         }
 
         return type_map.get(fc_type)
@@ -1131,6 +1146,15 @@ class FreeCADAdapter(SketchBackendAdapter):
                 return [id1]
 
         # Distance constraints
+        elif constraint_type == ConstraintType.POINT_ON or (
+            constraint_type == ConstraintType.DISTANCE and second_pos == 0
+        ):
+            # Second reference is a whole element (vertex position 0), not a point on it
+            ref1 = idx_to_point_ref(first, first_pos)
+            id2 = idx_to_id(second)
+            if ref1 and id2:
+                return [ref1, id2]
+
         elif constraint_type == ConstraintType.DISTANCE:
             ref1 = idx_to_point_ref(first, first_pos)
             ref2 = idx_to_point_ref(second, second_pos)

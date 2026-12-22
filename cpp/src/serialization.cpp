@@ -250,6 +250,7 @@ ojson constraint_to_json(const SketchConstraint& c) {
     out["references"] = std::move(refs);
 
     if (c.value.has_value())            out["value"]            = *c.value;
+    if (c.expression.has_value())       out["expression"]       = *c.expression;
     if (c.connection_point.has_value()) out["connection_point"] = point_ref_to_json(*c.connection_point);
     if (c.inferred)                     out["inferred"]         = c.inferred;
     if (c.confidence != 1.0)            out["confidence"]       = c.confidence;
@@ -277,6 +278,8 @@ SketchConstraint constraint_from_json(const ijson& j) {
     }
     if (j.contains("value") && !j.at("value").is_null())
         c.value = j.at("value").get<double>();
+    if (j.contains("expression") && !j.at("expression").is_null())
+        c.expression = j.at("expression").get<std::string>();
     if (j.contains("connection_point") && !j.at("connection_point").is_null())
         c.connection_point = point_ref_from_json(j.at("connection_point"));
     if (j.contains("inferred"))   c.inferred   = j.at("inferred").get<bool>();
@@ -306,6 +309,11 @@ std::string to_json(const SketchDocument& doc, int indent) {
 
     out["solver_status"]       = std::string{to_string(doc.solver_status)};
     out["degrees_of_freedom"]  = doc.degrees_of_freedom;
+    if (!doc.parameters.empty()) {
+        ojson ps = ojson::object();
+        for (const auto& [name, value] : doc.parameters) ps[name] = value;
+        out["parameters"] = std::move(ps);
+    }
 
     return out.dump(indent);
 }
@@ -338,6 +346,13 @@ SketchDocument from_json(std::string_view json_text) {
 
     if (j.contains("degrees_of_freedom"))
         doc.degrees_of_freedom = j.at("degrees_of_freedom").get<int>();
+
+    if (j.contains("parameters")) {
+        // Re-read with ordered objects: parameter order is part of the document.
+        const ojson ordered = ojson::parse(json_text);
+        for (const auto& [name, value] : ordered.at("parameters").items())
+            doc.parameters.emplace_back(name, value.get<double>());
+    }
 
     return doc;
 }

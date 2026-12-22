@@ -38,6 +38,7 @@ from morphe import (
     Perpendicular,
     Point,
     Point2D,
+    PointOn,
     PointRef,
     PointType,
     Radius,
@@ -3252,6 +3253,37 @@ print(json.dumps(result))
         assert result["success"]
         assert result["is_collinear"], \
             f"Lines should be collinear, cross products: {result['cross1']}, {result['cross2']}"
+
+    def test_point_on_and_point_to_line_distance(self):
+        """Point on a circle, and perpendicular distance from a point to a slanted line."""
+        sketch = SketchDocument(name="IncidenceTest")
+        ln = sketch.add_primitive(Line(start=Point2D(0, 0), end=Point2D(40, 30)))
+        circle = sketch.add_primitive(Circle(center=Point2D(0, 20), radius=6))
+        pt = sketch.add_primitive(Point(position=Point2D(9, 21)))
+        centre = PointRef(circle, PointType.CENTER)
+        sketch.add_constraint(Fixed(ln))
+        sketch.add_constraint(Distance(centre, ln, 10))
+        sketch.add_constraint(Radius(circle, 5))
+        sketch.add_constraint(PointOn(PointRef(pt, PointType.CENTER), circle))
+
+        script = f'''
+import json
+from morphe import sketch_from_json, sketch_to_dict
+from morphe.adapters.freecad import FreeCADAdapter
+
+adapter = FreeCADAdapter()
+adapter.load_sketch(sketch_from_json({repr(sketch_to_json(sketch))}))
+print(json.dumps({{"success": True, "sketch": sketch_to_dict(adapter.export_sketch())}}))
+'''
+        out = run_in_freecad(script)["sketch"]
+        prims = {p["type"]: p for p in out["primitives"]}
+        cx, cy = prims["circle"]["center"]
+        px, py = prims["point"]["position"]
+        assert abs(cy * 0.8 - cx * 0.6) == pytest.approx(10, abs=1e-6)
+        assert math.hypot(px - cx, py - cy) == pytest.approx(5, abs=1e-6)
+        refs = {c["type"]: c["references"] for c in out["constraints"]}
+        assert refs["distance"][1] == prims["line"]["id"]
+        assert refs["point_on"][1] == prims["circle"]["id"]
 
     def test_midpoint_constraint(self):
         """Test midpoint constraint (point at midpoint of line)."""

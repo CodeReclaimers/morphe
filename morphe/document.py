@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from .constraints import SketchConstraint
+from .expressions import ExpressionError, evaluate, is_valid_parameter_name
 from .primitives import (
     Arc,
     Circle,
@@ -42,6 +43,9 @@ class SketchDocument:
 
     # Constraints
     constraints: list[SketchConstraint] = field(default_factory=list)
+
+    # Named parameters used by constraint expressions (mm or degrees)
+    parameters: dict[str, float] = field(default_factory=dict)
 
     # Solver state
     solver_status: SolverStatus = SolverStatus.DIRTY
@@ -182,6 +186,29 @@ class SketchDocument:
                 raise KeyError(f"Constraint references non-existent element '{elem_id}'")
 
         self.constraints.append(constraint)
+        self.solver_status = SolverStatus.DIRTY
+
+    def set_parameters(self, **values: float) -> None:
+        """
+        Set named parameters and re-evaluate every constraint expression.
+
+        Geometry is not moved: re-solve afterwards (see morphe.solver).
+
+        Raises:
+            ExpressionError: If a name is invalid or an expression cannot be evaluated;
+                the document is then left unchanged.
+        """
+        for name in values:
+            if not is_valid_parameter_name(name):
+                raise ExpressionError(f"invalid parameter name {name!r}")
+        parameters = {**self.parameters, **{k: float(v) for k, v in values.items()}}
+        results = [
+            c.value if c.expression is None else evaluate(c.expression, parameters)
+            for c in self.constraints
+        ]
+        self.parameters = parameters
+        for c, v in zip(self.constraints, results, strict=True):
+            c.value = v
         self.solver_status = SolverStatus.DIRTY
 
     def remove_constraint(self, constraint_id: str) -> bool:

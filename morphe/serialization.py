@@ -58,13 +58,16 @@ def sketch_from_json(json_str: str) -> SketchDocument:
 
 def sketch_to_dict(sketch: SketchDocument) -> dict:
     """Convert a sketch document to a dictionary."""
-    return {
+    result: dict[str, Any] = {
         "name": sketch.name,
         "primitives": [primitive_to_dict(p) for p in sketch.primitives.values()],
         "constraints": [constraint_to_dict(c) for c in sketch.constraints],
         "solver_status": sketch.solver_status.value,
         "degrees_of_freedom": sketch.degrees_of_freedom,
     }
+    if sketch.parameters:
+        result["parameters"] = dict(sketch.parameters)
+    return result
 
 
 def dict_to_sketch(data: dict) -> SketchDocument:
@@ -80,6 +83,8 @@ def dict_to_sketch(data: dict) -> SketchDocument:
     for const_data in data.get("constraints", []):
         const = dict_to_constraint(const_data)
         sketch.constraints.append(const)
+
+    sketch.parameters = {k: float(v) for k, v in data.get("parameters", {}).items()}
 
     # Load solver state
     status_str = data.get("solver_status", "dirty")
@@ -295,6 +300,9 @@ def constraint_to_dict(c: SketchConstraint) -> dict[str, Any]:
     if c.value is not None:
         result["value"] = c.value
 
+    if c.expression is not None:
+        result["expression"] = c.expression
+
     if c.connection_point is not None:
         result["connection_point"] = point_ref_to_dict(c.connection_point)
 
@@ -335,6 +343,7 @@ def dict_to_constraint(data: dict[str, Any]) -> SketchConstraint:
         constraint_type=ConstraintType(data.get("type", "coincident")),
         references=refs,
         value=data.get("value"),
+        expression=data.get("expression"),
         connection_point=connection_point,
         inferred=data.get("inferred", False),
         confidence=data.get("confidence", 1.0),

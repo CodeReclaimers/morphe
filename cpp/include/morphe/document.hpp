@@ -4,6 +4,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "morphe/constraints.hpp"
@@ -50,6 +51,8 @@ public:
     std::string name = "Untitled";
     std::vector<Primitive> primitives;
     std::vector<SketchConstraint> constraints;
+    // Named parameters used by constraint expressions, in insertion order.
+    std::vector<std::pair<std::string, double>> parameters;
     SolverStatus solver_status = SolverStatus::Dirty;
     int degrees_of_freedom = -1;
 
@@ -130,6 +133,7 @@ public:
         return a.name == b.name
             && a.primitives == b.primitives
             && a.constraints == b.constraints
+            && a.parameters == b.parameters
             && a.solver_status == b.solver_status
             && a.degrees_of_freedom == b.degrees_of_freedom;
     }

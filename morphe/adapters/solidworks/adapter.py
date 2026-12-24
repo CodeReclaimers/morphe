@@ -140,6 +140,11 @@ def get_solidworks_application() -> Any:
         ) from e
 
 
+# swUserPreferenceToggle_e.swInputDimValOnCreate: "Input dimension value", which opens a blocking
+# dialog for every new dimension. Value read from swconst.tlb of SolidWorks 2024 (8 is swDxfMapping).
+SW_INPUT_DIM_VAL_ON_CREATE = 10
+
+
 class SolidWorksAdapter(SketchBackendAdapter):
     """SolidWorks implementation of SketchBackendAdapter.
 
@@ -168,9 +173,6 @@ class SolidWorksAdapter(SketchBackendAdapter):
         """
         self._app = get_solidworks_application()
 
-        # Disable dimension input dialog to prevent blocking
-        self._disable_dimension_dialog()
-
         if document is not None:
             self._document = document
         else:
@@ -194,29 +196,6 @@ class SolidWorksAdapter(SketchBackendAdapter):
         self._radius_to_id: dict[float, str] = {}
         self._midpoint_to_id: dict[tuple[float, float], str] = {}  # (x, y) -> id
         self._segment_index_to_id: list[str | None] = []  # index -> id
-
-    def _disable_dimension_dialog(self) -> None:
-        """Disable the dimension input dialog that blocks automation.
-
-        SolidWorks shows a 'Modify' dialog when adding dimensions via API.
-        This tries multiple approaches to disable it.
-        """
-        # swInputDimValOnCreate - controls whether dimension dialog appears
-        # Try multiple possible indices as they vary by SW version
-        preference_indices = [8, 78, 108]
-
-        for idx in preference_indices:
-            try:
-                self._app.SetUserPreferenceToggle(idx, False)
-            except Exception:
-                pass
-
-        # Also try setting the string preference for default dimension behavior
-        try:
-            # swDetailingDimInput = 201 in some versions
-            self._app.SetUserPreferenceIntegerValue(201, 0)
-        except Exception:
-            pass
 
     def _ensure_document(self) -> None:
         """Ensure we have an active part document."""
@@ -1181,24 +1160,17 @@ class SolidWorksAdapter(SketchBackendAdapter):
 
         Temporarily disables the dimension input dialog to prevent blocking.
         """
-        # swInputDimValOnCreate = 8 controls whether dimension dialog appears
         try:
-            # Save current setting
-            old_val = self._app.GetUserPreferenceToggle(8)
-            # Disable the input dialog
-            self._app.SetUserPreferenceToggle(8, False)
+            old_val = self._app.GetUserPreferenceToggle(SW_INPUT_DIM_VAL_ON_CREATE)
         except Exception:
-            old_val = None
+            # Never change a user's setting that cannot be put back
+            return add_func()
 
         try:
+            self._app.SetUserPreferenceToggle(SW_INPUT_DIM_VAL_ON_CREATE, False)
             return add_func()
         finally:
-            # Restore setting
-            if old_val is not None:
-                try:
-                    self._app.SetUserPreferenceToggle(8, old_val)
-                except Exception:
-                    pass
+            self._app.SetUserPreferenceToggle(SW_INPUT_DIM_VAL_ON_CREATE, old_val)
 
     def _select_entity(self, ref: str | PointRef, append: bool = False) -> bool:
         """Select an entity or point for constraint creation."""

@@ -26,7 +26,7 @@ from morphe import (
     evaluate,
     sketch_to_json,
 )
-from morphe.adapters.freecad.expressions import NativeName, to_freecad
+from morphe.adapters.freecad.expressions import NativeName, natural_dimension, to_freecad
 from tests.test_freecad_roundtrip import FREECAD_AVAILABLE, run_in_freecad
 
 needs_freecad = pytest.mark.skipif(not FREECAD_AVAILABLE, reason="FreeCAD is not installed")
@@ -65,6 +65,8 @@ def test_units_are_attached_where_needed():
     assert to_freecad("90 + a", NAMES, "angle") == "(90.0 deg + P.a)"
     assert to_freecad("w", NAMES, "length", "in") == "P.w"
     assert to_freecad("w + 1", NAMES, "length", "in") == "(P.w + 1.0 in)"
+    kinds = {"w/2 + 5": "length", "360/n": "number", "a*n": "angle", "atan(h/w)": "angle", "w*h": "number"}
+    assert {k: natural_dimension(k, NAMES) for k in kinds} == kinds
 
 
 @needs_freecad

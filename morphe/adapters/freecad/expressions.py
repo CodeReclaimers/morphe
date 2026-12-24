@@ -9,7 +9,6 @@ This module does not import FreeCAD.
 """
 
 import ast
-import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -52,16 +51,10 @@ def _coerce(
     return text
 
 
-def to_freecad(
-    expression: str,
-    names: Mapping[str, NativeName],
-    dimension: str = "length",
-    length_unit: str = "mm",
-) -> str:
-    """FreeCAD text for a Morphe expression whose result is a ``dimension``.
-
-    ``length_unit`` is the unit in which the Morphe numbers are meant, normally ``mm``.
-    """
+def _translate(
+    expression: str, names: Mapping[str, NativeName], length_unit: str
+) -> tuple[str, tuple[float, float]]:
+    """FreeCAD text and the dimension it comes out with."""
 
     def go(n: ast.AST) -> tuple[str, tuple[float, float]]:
         if (
@@ -114,7 +107,24 @@ def to_freecad(
             return f"{f}({inner})", result
         raise ExpressionError(f"{type(n).__name__} is not allowed in {expression!r}")
 
-    text, have = go(_parse(expression))
-    if not math.isfinite(have[0] + have[1]):  # pragma: no cover - dimensions are finite sums
-        raise ExpressionError(f"no dimension for {expression!r}")
+    return go(_parse(expression))
+
+
+def natural_dimension(expression: str, names: Mapping[str, NativeName]) -> str:
+    """What an expression measures, judged by its parameters: "length", "angle" or "number"."""
+    dim = _translate(expression, names, "mm")[1]
+    return next((k for k, v in DIMENSIONS.items() if v == dim), "number")
+
+
+def to_freecad(
+    expression: str,
+    names: Mapping[str, NativeName],
+    dimension: str = "length",
+    length_unit: str = "mm",
+) -> str:
+    """FreeCAD text for a Morphe expression whose result is a ``dimension``.
+
+    ``length_unit`` is the unit in which the Morphe numbers are meant, normally ``mm``.
+    """
+    text, have = _translate(expression, names, length_unit)
     return _coerce(text, have, DIMENSIONS[dimension], length_unit)

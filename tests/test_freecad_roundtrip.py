@@ -11,6 +11,7 @@ import math
 import shutil
 import subprocess
 import tempfile
+import uuid
 from pathlib import Path
 
 import pytest
@@ -128,7 +129,7 @@ def run_in_freecad(script: str, timeout: int = 60) -> dict:
     wrapper_lines.extend([
         "except Exception as e:",
         "    import traceback",
-        "    print(json.dumps({'error': str(e), 'traceback': traceback.format_exc()}))",
+        "    print(json.dumps({'error': str(e), 'traceback': traceback.format_exc()}), flush=True)",
         "    sys.exit(1)",
     ])
 
@@ -140,7 +141,7 @@ def run_in_freecad(script: str, timeout: int = 60) -> dict:
 
     if FREECAD_CMD[0] == "snap" and snap_common.exists():
         # Use snap-accessible location
-        script_path = snap_common / "roundtrip_test_script.py"
+        script_path = snap_common / f"roundtrip_test_{uuid.uuid4().hex}.py"  # own name: runs may overlap
         script_path.write_text(wrapper)
         cmd = FREECAD_CMD + ["-c", f"exec(open({repr(str(script_path))}).read())"]
     else:

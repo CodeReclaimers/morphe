@@ -12,6 +12,7 @@ Key FreeCAD specifics:
 """
 
 import math
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from morphe import (
@@ -146,10 +147,10 @@ class FreeCADAdapter(SketchBackendAdapter):
                 App.Rotation(App.Vector(1, 0, 0), 90)
             )
         elif plane == "YZ":
-            # YZ plane: rotate 90 degrees around Y axis
+            # YZ plane: sketch x = Y, sketch y = Z, normal = +X (as FreeCAD's own YZ plane)
             self._sketch.Placement = App.Placement(
                 App.Vector(0, 0, 0),
-                App.Rotation(App.Vector(0, 1, 0), -90)
+                App.Rotation(App.Vector(1, 1, 1), 120)
             )
         elif hasattr(plane, 'Surface'):
             # It's a FreeCAD face - use as support
@@ -168,29 +169,172 @@ class FreeCADAdapter(SketchBackendAdapter):
         # Initialize sketch document for tracking
         self._sketch_doc = SketchDocument(name=name)
 
-    def load_sketch(self, sketch: SketchDocument) -> None:
+    def use_sketch(self, sketch: Any) -> None:
+        """Work on an existing (normally empty) FreeCAD sketch object, e.g. one inside a Body."""
+        self._sketch = sketch
+        self._sketch_doc = SketchDocument(name=sketch.Label)
+        self._id_to_index.clear()
+        self._index_to_id.clear()
+
+    def load_sketch(
+        self,
+        sketch: SketchDocument,
+        reference: Mapping[str, str] | None = None,
+        equation: Callable[[str, str], str] | None = None,
+    ) -> None:
         """
         Load a canonical sketch into FreeCAD.
 
         Args:
             sketch: The canonical sketch document to load.
+            reference: Elements that stand for the sketch's own datums: any of the keys
+                "origin", "xaxis" and "yaxis" with the ID of a fixed point or line. They are
+                not drawn; constraints on them go to FreeCAD's origin and axes instead.
+            equation: Called with a constraint's expression and its dimension ("length" or
+                "angle"); returns the FreeCAD expression that shall drive it (see
+                expressions.to_freecad). Without it, only the values are transferred.
         """
         # Create the sketch if not already created
         if self._sketch is None:
             self.create_sketch(sketch.name)
 
         self._sketch_doc = sketch
+        datums = self._map_datums(sketch, reference or {})
 
         # Add all primitives
         for prim in sketch.primitives.values():
-            self.add_primitive(prim)
+            if prim.id not in datums:
+                self.add_primitive(prim)
 
-        # Add all constraints
-        for constraint in sketch.constraints:
+        # Add all constraints, contact at shared end points first (see _plan_joins)
+        constraints = [
+            c for c in sketch.constraints
+            if not (c.constraint_type == ConstraintType.FIXED and c.references[0] in datums)
+        ]
+        joins, rest = self._plan_joins(constraints)
+        fc_sketch = self._get_active_sketch()
+        for args in joins:
+            fc_sketch.addConstraint(Sketcher.Constraint(*args))
+        for constraint in rest:
             self.add_constraint(constraint)
+            if constraint.expression is not None and equation is not None:
+                self._drive(fc_sketch, constraint, equation)
 
         # Recompute
         self._get_document().recompute()
+
+    def _map_datums(self, sketch: SketchDocument, reference: Mapping[str, str]) -> set[str]:
+        """Point the IDs of reference elements at FreeCAD's origin (-1) and axes (-1, -2)."""
+        for role, element_id in reference.items():
+            prim = sketch.primitives.get(element_id)
+            if role == "origin":
+                ok = isinstance(prim, Point) and prim.position.distance_to(Point2D(0, 0)) < 1e-9
+            elif role in ("xaxis", "yaxis"):
+                ok = isinstance(prim, Line) and prim.start.distance_to(Point2D(0, 0)) < 1e-9
+                if ok:
+                    d = prim.direction.normalized()
+                    ok = (d.dx if role == "xaxis" else d.dy) > 1 - 1e-12
+            else:
+                raise SketchCreationError(f"unknown reference {role!r}")
+            if not ok:
+                raise SketchCreationError(f"{element_id} does not lie on the sketch's {role}")
+            self._id_to_index[element_id] = -2 if role == "yaxis" else -1
+        return set(reference.values())
+
+    def _drive(
+        self, sketch: Any, constraint: SketchConstraint, equation: Callable[[str, str], str]
+    ) -> None:
+        """Bind the constraint just added to an expression."""
+        assert constraint.expression is not None
+        dimension = "angle" if constraint.constraint_type == ConstraintType.ANGLE else "length"
+        index, path = sketch.ConstraintCount - 1, f"Constraints[{sketch.ConstraintCount - 1}]"
+        if constraint.id.isidentifier():
+            try:
+                sketch.renameConstraint(index, constraint.id)
+                path = f"Constraints.{constraint.id}"
+            except Exception:  # the name is taken or reserved: the index works as well
+                pass
+        sketch.setExpression(path, equation(constraint.expression, dimension))
+
+    def _plan_joins(
+        self, constraints: list[SketchConstraint]
+    ) -> tuple[list[tuple], list[SketchConstraint]]:
+        """
+        Split off the constraints that act where curves share an end point.
+
+        Tangency between edges plus coincidence of their ends is redundant to FreeCAD's
+        solver; it wants one tangency between the two end points, which implies the
+        coincidence. The same goes for collinear lines that meet. Coincidences that are
+        already implied, also through a chain of others, are left out.
+
+        Returns:
+            (arguments for Sketcher.Constraint, constraints to add the normal way)
+        """
+        parent: dict[tuple[int, int], tuple[int, int]] = {}
+        done: dict[tuple[int, int], tuple[int, int]] = {}
+
+        def root(m: dict, k: tuple[int, int]) -> tuple[int, int]:
+            while m.setdefault(k, k) != k:
+                k = m[k]
+            return k
+
+        def centers(c: SketchConstraint) -> list[tuple[int, int]]:
+            return [
+                (self._get_element_index(r), VertexMap.CIRCLE_CENTER) for r in c.references[:2]
+            ]
+
+        same = {}  # constraint index -> the two points it joins
+        for i, c in enumerate(constraints):
+            if c.constraint_type == ConstraintType.COINCIDENT:
+                same[i] = [self._point_ref_to_freecad(r) for r in c.references[:2]]
+            elif c.constraint_type == ConstraintType.CONCENTRIC:
+                same[i] = centers(c)
+        for a, b in same.values():
+            parent[root(parent, a)] = root(parent, b)
+
+        joins: list[tuple] = []
+        rest: list[SketchConstraint] = []
+        for i, c in enumerate(constraints):
+            if i in same:
+                continue
+            pair = None
+            if (
+                c.constraint_type in (ConstraintType.TANGENT, ConstraintType.COLLINEAR)
+                and len(c.references) == 2
+            ):
+                pair = self._shared_ends(c, lambda k: root(parent, k))
+            if pair is None or root(done, pair[0]) == root(done, pair[1]):
+                rest.append(c)
+                continue
+            done[root(done, pair[0])] = root(done, pair[1])
+            joins.append(('Tangent', *pair[0], *pair[1]))
+        for a, b in same.values():
+            if root(done, a) != root(done, b):
+                done[root(done, a)] = root(done, b)
+                joins.append(('Coincident', *a, *b))
+        return joins, rest
+
+    def _shared_ends(
+        self, constraint: SketchConstraint, cluster: Callable[[tuple[int, int]], tuple[int, int]]
+    ) -> tuple[tuple[int, int], tuple[int, int]] | None:
+        """The end points at which two lines or arcs are joined, if they are."""
+        assert self._sketch_doc is not None
+        ends = []
+        for ref in constraint.references[:2]:
+            element_id = ref.element_id if isinstance(ref, PointRef) else ref
+            if not isinstance(self._sketch_doc.primitives[element_id], Line | Arc):
+                return None
+            if self._id_to_index[element_id] < 0:
+                return None
+            ends.append([
+                self._point_ref_to_freecad(PointRef(element_id, e))
+                for e in (PointType.START, PointType.END)
+            ])
+        pairs = [(a, b) for a in ends[0] for b in ends[1] if cluster(a) == cluster(b)]
+        if constraint.connection_point is not None and len(pairs) > 1:
+            at = cluster(self._point_ref_to_freecad(constraint.connection_point))
+            pairs = [p for p in pairs if cluster(p[0]) == at] or pairs
+        return pairs[0] if pairs else None
 
     def export_sketch(self) -> SketchDocument:
         """
@@ -219,6 +363,9 @@ class FreeCADAdapter(SketchBackendAdapter):
             constraint = self._fc_constraint_to_canonical(fc_constraint)
             if constraint is not None:
                 doc.constraints.append(constraint)
+            joined = self._implied_coincidence(fc_constraint)
+            if joined is not None:
+                doc.constraints.append(joined)
 
         # Get solver status
         status, dof = self.get_solver_status()
@@ -493,6 +640,11 @@ class FreeCADAdapter(SketchBackendAdapter):
             raise ConstraintError(f"Unknown element ID: {ref.element_id}")
 
         geo_idx = self._id_to_index[ref.element_id]
+        if geo_idx < 0:
+            # A datum: the origin, also as the start of an axis. An axis has no end point.
+            if ref.point_type == PointType.END:
+                raise ConstraintError(f"{ref.element_id} is a sketch axis; it has no end point")
+            return (VertexMap.ORIGIN_GEO_INDEX, VertexMap.ORIGIN_VERTEX)
 
         # Get primitive type to determine vertex mapping
         if self._sketch_doc and ref.element_id in self._sketch_doc.primitives:
@@ -501,6 +653,11 @@ class FreeCADAdapter(SketchBackendAdapter):
             if vertex_idx is None:
                 raise ConstraintError(
                     f"Invalid point type {ref.point_type} for {type(prim).__name__}"
+                )
+            if isinstance(prim, Arc) and not prim.ccw and vertex_idx != VertexMap.ARC_CENTER:
+                # FreeCAD stores every arc counter-clockwise, so the ends change places
+                vertex_idx = (
+                    VertexMap.ARC_END if vertex_idx == VertexMap.ARC_START else VertexMap.ARC_START
                 )
         else:
             # Fallback: infer from geometry
@@ -706,12 +863,56 @@ class FreeCADAdapter(SketchBackendAdapter):
                 'Symmetric', pt1[0], pt1[1], pt2[0], pt2[1], axis_idx
             ))
         else:
-            # Element symmetry
-            idx1 = self._get_element_index(ref1)
-            idx2 = self._get_element_index(ref2)
-            axis_idx = self._get_element_index(axis_id)
+            # FreeCAD only mirrors points: take ends and centres, and equal radii
+            self._add_symmetric_elements(
+                sketch, self._element_id(ref1), self._element_id(ref2), axis_id
+            )
+
+    @staticmethod
+    def _element_id(ref: str | PointRef) -> str:
+        return ref.element_id if isinstance(ref, PointRef) else ref
+
+    def _add_symmetric_elements(
+        self, sketch: Any, id1: str, id2: str, axis: str | PointRef
+    ) -> None:
+        """Mirror a line, arc, circle or point onto another one of the same kind."""
+        assert self._sketch_doc is not None
+        axis_idx = self._get_element_index(axis)
+        prims = self._sketch_doc.primitives
+        p, q, ax = prims[id1], prims[id2], prims[self._element_id(axis)]
+        if type(p) is not type(q) or not isinstance(p, Line | Arc | Circle | Point):
+            raise ConstraintError(f"{id1} and {id2} cannot be mirrored onto each other")
+        if not isinstance(ax, Line):
+            raise ConstraintError("the symmetry axis must be a line")
+        pairs = [(PointType.CENTER, PointType.CENTER)]
+        if isinstance(p, Line | Arc):
+            d = ax.direction.normalized()
+
+            def mirror(z: Point2D) -> Point2D:
+                w = z - ax.start
+                u, n = w.dot(d), w.cross(d)
+                return Point2D(
+                    ax.start.x + u * d.dx - n * d.dy, ax.start.y + u * d.dy + n * d.dx
+                )
+
+            start, end = PointType.START, PointType.END
+            ps, pe = mirror(p.get_point(start)), mirror(p.get_point(end))
+            qs, qe = q.get_point(start), q.get_point(end)
+            # Which end mirrors which: the pairing closest to the drawn geometry
+            crossed = (
+                ps.distance_to(qe) + pe.distance_to(qs) < ps.distance_to(qs) + pe.distance_to(qe)
+            )
+            pairs = [(start, end), (end, start)] if crossed else [(start, start), (end, end)]
+        for a, b in pairs:
             sketch.addConstraint(Sketcher.Constraint(
-                'Symmetric', idx1, idx2, axis_idx
+                'Symmetric',
+                *self._point_ref_to_freecad(PointRef(id1, a)),
+                *self._point_ref_to_freecad(PointRef(id2, b)),
+                axis_idx,
+            ))
+        if isinstance(p, Arc | Circle):
+            sketch.addConstraint(Sketcher.Constraint(
+                'Equal', self._id_to_index[id1], self._id_to_index[id2]
             ))
 
     def _add_length(self, sketch: Any, constraint: SketchConstraint) -> None:
@@ -790,21 +991,19 @@ class FreeCADAdapter(SketchBackendAdapter):
         """Get the constraint solver status."""
         sketch = self._get_active_sketch()
 
-        # FreeCAD solve method returns:
-        # 0 = fully constrained
-        # positive = degrees of freedom
-        # negative = over-constrained or error
+        # solve() returns 0 when it finds a solution, whatever freedom is left; the
+        # remaining degrees of freedom are a separate property.
         result = sketch.solve()
+        dof = int(sketch.DoF)
 
         if result == 0:
-            return (SolverStatus.FULLY_CONSTRAINED, 0)
-        elif result > 0:
-            return (SolverStatus.UNDER_CONSTRAINED, result)
-        else:
-            # Check for conflicts
-            if hasattr(sketch, 'conflictingConstraints') and sketch.conflictingConstraints:
-                return (SolverStatus.INCONSISTENT, -1)
-            return (SolverStatus.OVER_CONSTRAINED, result)
+            if dof == 0:
+                return (SolverStatus.FULLY_CONSTRAINED, 0)
+            return (SolverStatus.UNDER_CONSTRAINED, dof)
+        # solve() == -3 means conflicting, -2 redundant constraints
+        if result == -3 or getattr(sketch, 'ConflictingConstraints', None):
+            return (SolverStatus.INCONSISTENT, -1)
+        return (SolverStatus.OVER_CONSTRAINED, result)
 
     def capture_image(self, width: int, height: int) -> bytes:
         """
@@ -1088,6 +1287,22 @@ class FreeCADAdapter(SketchBackendAdapter):
             constraint_type=constraint_type,
             references=references,
             value=value
+        )
+
+    def _implied_coincidence(self, fc_constraint: Any) -> SketchConstraint | None:
+        """FreeCAD's tangency between two end points also joins them; say so explicitly."""
+        if fc_constraint.Type != 'Tangent' or not (
+            fc_constraint.FirstPos and fc_constraint.SecondPos
+        ):
+            return None
+        refs = self._extract_constraint_references(fc_constraint, ConstraintType.COINCIDENT)
+        if refs is None:
+            return None
+        return SketchConstraint(
+            id=f"join_{fc_constraint.First}_{fc_constraint.FirstPos}"
+               f"_{fc_constraint.Second}_{fc_constraint.SecondPos}",
+            constraint_type=ConstraintType.COINCIDENT,
+            references=refs,
         )
 
     def _extract_constraint_references(

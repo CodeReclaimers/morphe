@@ -1118,6 +1118,9 @@ class FreeCADAdapter(SketchBackendAdapter):
 |-------|----------|
 | Arc angle ambiguity | Always use three-point arc construction (`Part.Arc(start, mid, end)`) |
 | Coincident + Tangent redundancy | Apply only Tangent with point specifiers; do NOT add separate Coincident |
+| Clockwise arcs | FreeCAD stores arcs counter-clockwise: start and end references change places |
+| Symmetric elements | FreeCAD mirrors only points: mirror end points and centres, equate radii |
+| Parameter names | Names that are units (`m`, `h`, `A`, `in`, ...) cannot be used in FreeCAD expressions; the caller must rename them |
 | Constraint solve failures | Check `sketch.solve()` return value; inspect conflicting constraints |
 | Label visualization | Create Draft.Text objects at element midpoints |
 | Origin reference | Use geometry index -1, vertex 1 for origin point |
@@ -2485,7 +2488,10 @@ any constraint with a `value` may also carry `expression`, a formula over those 
   names, `+ - * / **`, parentheses, `pi`, and `sin cos tan asin acos atan sqrt abs min max`;
   angles are in degrees. Python evaluates it in `morphe/expressions.py`; the C++ library
   stores and round-trips expressions but does not evaluate them.
-- The CAD adapters currently send only `value`; none creates a native equation yet.
+- The FreeCAD adapter creates native equations: pass `load_sketch(..., equation=f)`, where `f`
+  turns an expression into FreeCAD text (`adapters/freecad/expressions.py` attaches the units
+  FreeCAD insists on). `reference={"origin": id, ...}` maps fixed datum elements to the sketch's
+  own origin and axes. The other adapters still send only `value`.
 
 ### 13.4 Solving without a CAD system
 

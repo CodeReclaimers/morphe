@@ -907,6 +907,7 @@ class TestFreeCADAdapterMocked:
         adapter_obj, mocks = adapter
         adapter_obj.create_sketch("Test")
         mocks['sketch'].solve.return_value = 0
+        mocks['sketch'].DoF = 0
 
         status, dof = adapter_obj.get_solver_status()
 
@@ -916,7 +917,8 @@ class TestFreeCADAdapterMocked:
     def test_get_solver_status_under_constrained(self, adapter):
         adapter_obj, mocks = adapter
         adapter_obj.create_sketch("Test")
-        mocks['sketch'].solve.return_value = 3
+        mocks['sketch'].solve.return_value = 0  # solved; the freedom left is DoF
+        mocks['sketch'].DoF = 3
 
         status, dof = adapter_obj.get_solver_status()
 
@@ -926,19 +928,21 @@ class TestFreeCADAdapterMocked:
     def test_get_solver_status_over_constrained(self, adapter):
         adapter_obj, mocks = adapter
         adapter_obj.create_sketch("Test")
-        mocks['sketch'].solve.return_value = -1
-        mocks['sketch'].conflictingConstraints = []
+        mocks['sketch'].solve.return_value = -2
+        mocks['sketch'].DoF = 0
+        mocks['sketch'].ConflictingConstraints = []
 
         status, dof = adapter_obj.get_solver_status()
 
         assert status == SolverStatus.OVER_CONSTRAINED
-        assert dof == -1
+        assert dof == -2
 
     def test_get_solver_status_inconsistent(self, adapter):
         adapter_obj, mocks = adapter
         adapter_obj.create_sketch("Test")
-        mocks['sketch'].solve.return_value = -1
-        mocks['sketch'].conflictingConstraints = [1, 2, 3]
+        mocks['sketch'].solve.return_value = -3
+        mocks['sketch'].DoF = 0
+        mocks['sketch'].ConflictingConstraints = [1, 2, 3]
 
         status, dof = adapter_obj.get_solver_status()
 

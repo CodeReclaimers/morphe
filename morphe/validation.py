@@ -5,7 +5,7 @@ from enum import Enum
 
 from .constraints import CONSTRAINT_RULES, ConstraintType, SketchConstraint
 from .document import SketchDocument
-from .expressions import ExpressionError, evaluate, is_valid_parameter_name
+from .expressions import ExpressionError, evaluate
 from .primitives import Arc, Circle, Ellipse, EllipticalArc, Line, Point, SketchPrimitive, Spline
 from .types import PointRef, PointType
 

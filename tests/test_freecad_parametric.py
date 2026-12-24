@@ -10,6 +10,7 @@ from morphe import (
     Concentric,
     Diameter,
     DistanceX,
+    DistanceY,
     Fixed,
     Horizontal,
     Length,
@@ -21,6 +22,7 @@ from morphe import (
     PointType,
     Radius,
     SketchDocument,
+    Spline,
     Symmetric,
     Tangent,
     evaluate,
@@ -227,3 +229,50 @@ def test_remaining_freedom_is_reported():
     r = in_freecad(LOAD.replace("REF", "{}") + "print(json.dumps(state()))", d)
     assert (r["status"], r["dof"]) == ("UNDER_CONSTRAINED", 3)
 
+
+@needs_freecad
+def test_middle_of_a_line():
+    """FreeCAD has no index for it; two constraints on one middle must share one helper point."""
+    M = PointType.MIDPOINT
+    d = SketchDocument(name="t")
+    k = d.add_primitive(seg(Point2D(1, 2), Point2D(5, 4)))
+    c = d.add_primitive(Circle(center=Point2D(3, 3), radius=1))
+    d.constraints = [
+        DistanceX(PointRef(k, M), 7), DistanceY(PointRef(k, M), -3), Length(k, 5), Horizontal(k),
+        Coincident(PointRef(c, C), PointRef(k, M)), Diameter(c, 2),
+    ]
+    r = in_freecad(LOAD.replace("REF", "{}") + """
+r = state(); r['pts'] = [[p.x, p.y] for g, k in ((0, 1), (0, 2), (1, 3)) for p in [s.getPoint(g, k)]]; r['geometry'] = len(s.Geometry)
+print(json.dumps(r))
+""", d)
+    print(r)
+    assert r["dof"] == 0 and r["redundant"] == [] and r["geometry"] == 3
+    a, b, m = (Point2D(*q) for q in r["pts"])
+    assert m.distance_to(Point2D(7, -3)) < 1e-7 and abs(a.distance_to(b) - 5) < 1e-7
+    assert m.distance_to(Point2D((a.x + b.x) / 2, (a.y + b.y) / 2)) < 1e-7
+
+
+@needs_freecad
+def test_control_points_can_be_constrained():
+    """Every pole is moved by its constraints, ends as well as inner ones, and the curve follows."""
+    d = SketchDocument(name="t")
+    first = [Point2D(0, 0), Point2D(1, 3), Point2D(4, 3), Point2D(5, 1)]
+    want = [Point2D(.5, -1), Point2D(1.5, 2), Point2D(4, 4), Point2D(6, 0)]
+    k = d.add_primitive(Spline(degree=3, control_points=first, knots=[0.0] * 4 + [1.0] * 4))
+    other = d.add_primitive(Circle(center=Point2D(9, 9), radius=1))  # indices must not get mixed up
+    P = [PointRef(k, PointType.CONTROL, index=i) for i in range(4)]
+    d.constraints = [Fixed(other)]
+    for i, (p, w) in enumerate(zip(P, want, strict=True)):
+        if i % 2:  # relative to the point before
+            v = want[i - 1]
+            d.constraints += [DistanceX(P[i - 1], w.x - v.x, p), DistanceY(P[i - 1], w.y - v.y, p)]
+        else:
+            d.constraints += [DistanceX(p, w.x), DistanceY(p, w.y)]
+    r = in_freecad(LOAD.replace("REF", "{}") + """
+r = state(); r['poles'] = [[p.x, p.y] for p in s.Geometry[0].getPoles()]; r['weights'] = s.Geometry[0].getWeights()
+print(json.dumps(r))
+""", d)
+    print(r)
+    assert r["dof"] == 0 and r["redundant"] == [] and r["weights"] == pytest.approx([1] * 4)
+    for p, w in zip(r["poles"], want, strict=True):
+        assert Point2D(*p).distance_to(w) < 1e-7

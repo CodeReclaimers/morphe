@@ -104,6 +104,8 @@ class FreeCADAdapter(SketchBackendAdapter):
         # ID to FreeCAD geometry index mapping
         self._id_to_index: dict[str, int] = {}
         self._index_to_id: dict[int, str] = {}
+        # Points FreeCAD has no index for -> the helper geometry that stands for them
+        self._helpers: dict[tuple[str, PointType], list[tuple[int, int]]] = {}
 
     def _get_document(self) -> Any:
         """Get the FreeCAD document, creating one if needed."""
@@ -165,6 +167,7 @@ class FreeCADAdapter(SketchBackendAdapter):
         # Clear mappings
         self._id_to_index.clear()
         self._index_to_id.clear()
+        self._helpers.clear()
 
         # Initialize sketch document for tracking
         self._sketch_doc = SketchDocument(name=name)
@@ -175,6 +178,7 @@ class FreeCADAdapter(SketchBackendAdapter):
         self._sketch_doc = SketchDocument(name=sketch.Label)
         self._id_to_index.clear()
         self._index_to_id.clear()
+        self._helpers.clear()
 
     def load_sketch(
         self,
@@ -349,6 +353,7 @@ class FreeCADAdapter(SketchBackendAdapter):
         # Clear and rebuild mappings
         self._id_to_index.clear()
         self._index_to_id.clear()
+        self._helpers.clear()
 
         # Export geometry
         for i, geo in enumerate(sketch.Geometry):
@@ -649,6 +654,10 @@ class FreeCADAdapter(SketchBackendAdapter):
         # Get primitive type to determine vertex mapping
         if self._sketch_doc and ref.element_id in self._sketch_doc.primitives:
             prim = self._sketch_doc.primitives[ref.element_id]
+            if isinstance(prim, Line) and ref.point_type == PointType.MIDPOINT:
+                return self._line_midpoint(prim, geo_idx)
+            if isinstance(prim, Spline) and ref.point_type == PointType.CONTROL:
+                return self._control_point(prim, geo_idx, ref.index)
             vertex_idx = get_vertex_index(type(prim), ref.point_type)
             if vertex_idx is None:
                 raise ConstraintError(
@@ -665,6 +674,54 @@ class FreeCADAdapter(SketchBackendAdapter):
             vertex_idx = self._infer_vertex_index(geo, ref.point_type)
 
         return (geo_idx, vertex_idx)
+
+    def _line_midpoint(self, line: Line, geo_idx: int) -> tuple[int, int]:
+        """FreeCAD cannot refer to the middle of a line: a construction point is put there."""
+        key = (line.id, PointType.MIDPOINT)
+        if key not in self._helpers:
+            sketch = self._get_active_sketch()
+            m = line.midpoint
+            point = sketch.addGeometry(Part.Point(App.Vector(m.x, m.y, 0)), True)
+            sketch.addConstraint(Sketcher.Constraint(
+                'Symmetric', geo_idx, VertexMap.LINE_START, geo_idx, VertexMap.LINE_END,
+                point, VertexMap.POINT_CENTER
+            ))
+            self._helpers[key] = [(point, VertexMap.POINT_CENTER)]
+        return self._helpers[key][0]
+
+    def _control_point(
+        self, spline: Spline, geo_idx: int, index: int | None
+    ) -> tuple[int, int]:
+        """
+        A control point: an end of the curve, or the center of the circle FreeCAD shows for it.
+
+        The circles are made for the whole curve when the first inner point is needed.
+        """
+        n = len(spline.control_points)
+        if index is None or not 0 <= index < n:
+            raise ConstraintError(f"{spline.id} has no control point {index}")
+        k, d = spline.knots, spline.degree
+        if not spline.periodic:
+            if index == 0 and k[0] == k[d]:
+                return (geo_idx, VertexMap.SPLINE_START)
+            if index == n - 1 and k[-1] == k[-1 - d]:
+                return (geo_idx, VertexMap.SPLINE_END)
+        key = (spline.id, PointType.CONTROL)
+        if key not in self._helpers:
+            sketch = self._get_active_sketch()
+            first = len(sketch.Geometry)
+            sketch.exposeInternalGeometry(geo_idx)
+            circles = [
+                i for i, g in enumerate(sketch.Geometry)
+                if i >= first and type(g).__name__ == 'Circle'
+            ]
+            poles = sketch.Geometry[geo_idx].getPoles()  # constraints may have moved them already
+            for i, p in zip(circles, poles, strict=True):
+                c = sketch.Geometry[i].Center
+                if (c - p).Length > 1e-6 * (1 + p.Length):
+                    raise ConstraintError(f"FreeCAD shows {spline.id}'s control points elsewhere")
+            self._helpers[key] = [(i, VertexMap.CIRCLE_CENTER) for i in circles]
+        return self._helpers[key][index]
 
     def _infer_vertex_index(self, geo: Any, point_type: PointType) -> int:
         """Infer vertex index from FreeCAD geometry object."""
@@ -1048,6 +1105,7 @@ class FreeCADAdapter(SketchBackendAdapter):
         self._sketch_doc = None
         self._id_to_index.clear()
         self._index_to_id.clear()
+        self._helpers.clear()
 
     def get_element_by_id(self, element_id: str) -> Any | None:
         """Get the FreeCAD geometry object for a canonical element ID."""
